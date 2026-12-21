@@ -10,7 +10,9 @@ agant/
   agents/
     AGENTS.md      # standing engineering rules for AI agents
   skills/
-    hexagonal-architecture/SKILL.md
+    hexagonal-architecture/
+      SKILL.md
+      references/  # Go examples, loaded only when needed
     go-rest-e2e-testing/SKILL.md
 scripts/
   go-init-agents.sh  # copies AGENTS.md + skills into a project
@@ -20,8 +22,8 @@ scripts/
 
 Operating model (**Human Navigator, Agent Driver**), test fencing and
 Red-Green-Refactor guardrails, simple-design (YAGNI) rules, hexagonal
-architecture boundaries, the mandatory E2E test policy, verification gates, and
-handoff expectations.
+architecture boundaries, the mandatory E2E test policy, verification gates,
+handoff expectations, and safety rules.
 
 ### Skills
 
@@ -32,17 +34,22 @@ handoff expectations.
 
 ## Usage in a project
 
-Source the helper and point it at this repository, then run it from the target
-project root:
+Run the script from the target project root:
 
 ```sh
-# edit the `repo` variable in scripts/go-init-agents.sh to your fork URL first
-source /path/to/tool-kit/scripts/go-init-agents.sh
+cd /path/to/your-project
+bash /path/to/tool-kit/scripts/go-init-agents.sh
 ```
 
-The script clones the repository shallowly and copies `AGENTS.md` (root) plus
-the skills directory into `.agents/skills/` of the current project.
+Run it with `bash`; do not `source` it. It sets strict shell options and calls
+`exit` on errors, which would affect your current shell.
 
-> The script currently expects `AGENTS.md` and `.agents/skills/` at the
-> repository root, while this repo keeps them under `agant/`. Adjust the source
-> paths in the script (or restructure the repo) before relying on it.
+The script shallow-clones the repository, then copies `AGENTS.md` to the project
+root and the skills into `.agents/skills/`. It overwrites an existing `AGENTS.md`
+and any skill files with the same names, so commit local changes first.
+
+If `AGENTS.project.md` does not exist, the script creates a starter version. Put
+the project's own commands and conventions there; later runs leave it alone.
+
+It copies what is pushed to the default branch, not your local checkout. To
+import from a fork, edit the `repo` variable in the script.
