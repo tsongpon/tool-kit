@@ -1,5 +1,5 @@
 go-init-agents() {
-  local repo="https://github.com/<your-username>/<your-agents-repo>.git"
+  local repo="https://github.com/tsongpon/tool-kit.git"
   local tmp_dir
   tmp_dir=$(mktemp -d)
 
