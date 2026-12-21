@@ -1,0 +1,20 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Editors / IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local env & secrets
+.env
+.env.*
+!.env.example
+
+# Scratch / logs
+*.log
+tmp/
