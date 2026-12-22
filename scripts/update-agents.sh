@@ -1,30 +1,39 @@
 #!/usr/bin/env bash
-# Update AGENTS.md and the tool-kit skills in a project set up by go-init-agents.sh.
+# Update AGENTS.md and the tool-kit skills in a project set up by init-agents.sh.
 #
-#   bash go-update-agents.sh [--dry-run] [--force]
+#   bash update-agents.sh [--dry-run] [--force] [--stack <stack>[,<stack>...]]
 #
 # - Replaces AGENTS.md with the latest version.
-# - Replaces each tool-kit skill in .agents/skills/ and adds new ones.
-# - Removes skills that tool-kit previously installed but has since dropped.
+# - Replaces each skill for the project's stacks and adds new ones.
+# - Removes skills that tool-kit installed but the stacks no longer use.
 # - Never touches AGENTS.project.md or skills the project added itself.
+# - Stacks come from .agents/.toolkit-stack; --stack changes them.
 set -euo pipefail
 
 repo="https://github.com/tsongpon/tool-kit.git"
 manifest=".agents/.toolkit-skills" # skills installed by tool-kit, one per line
 version_file=".agents/.toolkit-version"
+stack_file=".agents/.toolkit-stack"     # stacks chosen at setup, comma-separated
 
 dry_run=false
 force=false
-for arg in "$@"; do
-  case "$arg" in
-    --dry-run) dry_run=true ;;
-    --force) force=true ;;
+stacks=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) dry_run=true; shift ;;
+    --force) force=true; shift ;;
+    --stack)
+      [[ $# -ge 2 ]] || { echo "Error: --stack needs a value." >&2; exit 2; }
+      stacks="$2"
+      shift 2
+      ;;
+    --stack=*) stacks="${1#--stack=}"; shift ;;
     -h | --help)
-      sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
-      echo "Unknown option: $arg (use --dry-run or --force)" >&2
+      echo "Unknown option: $1 (use --dry-run, --force or --stack)" >&2
       exit 2
       ;;
   esac
@@ -32,7 +41,7 @@ done
 
 if [[ ! -f ./AGENTS.md || ! -d ./.agents/skills ]]; then
   echo "Error: ./AGENTS.md or ./.agents/skills not found." >&2
-  echo "Run this from the project root, or set the project up with go-init-agents.sh first." >&2
+  echo "Run this from the project root, or set the project up with init-agents.sh first." >&2
   exit 1
 fi
 
@@ -54,14 +63,43 @@ git clone --depth 1 --quiet "$repo" "$tmp_dir"
 new_version=$(git -C "$tmp_dir" rev-parse --short HEAD)
 old_version=$(cat "$version_file" 2>/dev/null || echo "unknown")
 
-agents_file=$(find "$tmp_dir" -maxdepth 3 -iname "AGENTS.md" -not -path '*/.git/*' | head -n 1 || true)
-skills_dir=$(find "$tmp_dir" -maxdepth 3 -type d -name "skills" -not -path '*/.git/*' | head -n 1 || true)
-if [[ -z "$agents_file" || -z "$skills_dir" ]]; then
-  echo "Error: AGENTS.md or skills directory not found in $repo" >&2
-  exit 1
-fi
+agents_file="$tmp_dir/agant/agents/AGENTS.md"
+skills_dir="$tmp_dir/agant/skills"
+stacks_dir="$tmp_dir/agant/stacks"
+for path in "$agents_file" "$skills_dir" "$stacks_dir"; do
+  if [[ ! -e "$path" ]]; then
+    echo "Error: ${path#"$tmp_dir"/} not found in $repo" >&2
+    exit 1
+  fi
+done
 
-upstream_skills=$(find "$skills_dir" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort)
+# Projects set up before stacks existed got every skill, which was the Go set.
+stack_note=""
+if [[ -z "$stacks" ]]; then
+  if [[ -f "$stack_file" ]]; then
+    stacks=$(tr -d '[:space:]' <"$stack_file")
+  else
+    stacks="go"
+    stack_note=" (no $stack_file found; assuming go, use --stack to change)"
+  fi
+fi
+available=$(find "$stacks_dir" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | paste -sd ' ' -)
+IFS=',' read -r -a stack_list <<<"$stacks"
+for st in "${stack_list[@]}"; do
+  if [[ ! -f "$stacks_dir/$st/skills.txt" ]]; then
+    echo "Error: unknown stack '$st'. Available stacks: $available" >&2
+    exit 2
+  fi
+done
+stacks=$(printf '%s\n' "${stack_list[@]}" | paste -sd ',' -)
+
+upstream_skills=$(for st in "${stack_list[@]}"; do sed '/^[[:space:]]*$/d' "$stacks_dir/$st/skills.txt"; done | sort -u)
+for s in $upstream_skills; do
+  if [[ ! -d "$skills_dir/$s" ]]; then
+    echo "Error: skill '$s' is listed for a stack but missing from agant/skills/" >&2
+    exit 1
+  fi
+done
 
 # Without a manifest (projects set up before this script existed), treat every
 # local skill that also exists upstream as tool-kit's. Removed skills cannot be
@@ -84,7 +122,7 @@ run() {
   fi
 }
 
-echo "tool-kit $old_version -> $new_version"
+echo "tool-kit $old_version -> $new_version, stack: $stacks$stack_note"
 [[ "$dry_run" == true ]] && echo "(dry run: nothing will be changed)"
 
 changes=0
@@ -120,7 +158,7 @@ done
 
 for s in $managed; do
   if ! printf '%s\n' "$upstream_skills" | grep -qx "$s" && [[ -d ".agents/skills/$s" ]]; then
-    echo "  removed    skill $s (no longer in tool-kit)"
+    echo "  removed    skill $s (no longer used by stack $stacks)"
     run rm -rf ".agents/skills/$s"
     changes=$((changes + 1))
   fi
@@ -129,10 +167,11 @@ done
 if [[ "$dry_run" == false ]]; then
   printf '%s\n' "$upstream_skills" >"$manifest"
   echo "$new_version" >"$version_file"
+  echo "$stacks" >"$stack_file"
 fi
 
 if [[ ! -e ./AGENTS.project.md ]]; then
-  echo "Note: ./AGENTS.project.md is missing. Run go-init-agents.sh once to create a starter version."
+  echo "Note: ./AGENTS.project.md is missing. Run init-agents.sh once to create a starter version."
 fi
 
 if [[ "$changes" -eq 0 ]]; then
