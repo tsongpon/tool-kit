@@ -23,6 +23,9 @@ if [[ -z "$skills_dir" ]]; then
 fi
 mkdir -p ./.agents
 cp -R "$skills_dir" ./.agents/
+# Record what tool-kit installed so go-update-agents.sh can tell its skills from the project's.
+find "$skills_dir" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort >./.agents/.toolkit-skills
+git -C "$tmp_dir" rev-parse --short HEAD >./.agents/.toolkit-version
 
 project_file_created=false
 if [[ ! -e ./AGENTS.project.md ]]; then
