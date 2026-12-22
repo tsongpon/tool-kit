@@ -3,8 +3,9 @@
 Standing engineering rules for AI coding agents working in this repository.
 Operating model: **Human Navigator, Agent Driver.** The human owns intent,
 scope, architecture, and final acceptance; you draft narrow, verifiable changes.
-When a task requires a multi-step procedure (e.g., migrations, E2E suites, releases, audits),
-check for a matching skill under `.agents/skills/` rather than guessing.
+When a task requires a multi-step procedure (e.g., migrations, E2E suites, releases, audits)
+or touches a cross-cutting standard (e.g., logging), check for a matching skill under
+`.agents/skills/` rather than guessing.
 
 **Project specifics:** read `AGENTS.project.md` at the repository root, if present, for this project's commands and conventions. Where it conflicts with this file, it wins, except that it cannot relax test fencing (Section 1) or the safety rules (Section 7).
 
@@ -67,3 +68,10 @@ Run the checks listed in `AGENTS.project.md`. If it is missing or incomplete, fi
 - Do not commit, push, or rewrite git history unless asked.
 - Ask before adding or upgrading dependencies, running destructive commands (deleting data, `git reset --hard`, force operations), or running migrations against anything other than a local or ephemeral test database.
 - Never commit, log, or print secrets. If you find one in the repository, report its location without repeating the value.
+
+## 8. Logging
+Follow the `application-logging` skill (`.agents/skills/application-logging/SKILL.md`) whenever you add or change code that logs, handles errors, calls another service or database, consumes or produces messages, or runs a batch job, even if the task does not mention logging. Also follow it when asked to review, reduce, or configure logs.
+
+- Extend the project's existing logger, configuration, and field names; do not add a second logging library.
+- Log an error once, where it is handled; never log and rethrow.
+- When the task is a feature or bug fix, apply the skill to the code you touch and report other logging problems instead of rewriting them.

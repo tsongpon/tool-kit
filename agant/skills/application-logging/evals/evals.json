@@ -1,0 +1,100 @@
+{
+  "skill_name": "application-logging",
+  "evals": [
+    {
+      "id": 1,
+      "name": "implicit-trigger-retry",
+      "prompt": "Add retry with exponential backoff (max 3 attempts) to this Go client call:\n\n```go\nfunc (c *CoreClient) PostPayment(ctx context.Context, p Payment) error {\n\tresp, err := c.http.Do(newPostRequest(ctx, p))\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer resp.Body.Close()\n\tif resp.StatusCode >= 500 {\n\t\treturn fmt.Errorf(\"core returned %d\", resp.StatusCode)\n\t}\n\treturn nil\n}\n```",
+      "expected_output": "Retry loop where individual failed attempts are DEBUG (or WARN), success after retry is WARN, and exhausted retries return a wrapped error instead of logging ERROR inside the client.",
+      "files": [],
+      "expectations": [
+        "A failed attempt that will be retried is not logged at ERROR",
+        "Exhausted retries are returned as a wrapped error (fmt.Errorf with %w), not both logged and returned",
+        "Log calls use the context variant (LogAttrs, InfoContext, WarnContext, DebugContext), not plain Info or Warn",
+        "Logged fields include attempt and a duration in milliseconds named with a unit, e.g. duration_ms",
+        "The whole Payment struct is not passed to the logger"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "log-and-rethrow",
+      "prompt": "This keeps producing two stack traces per failure in our logs. Fix it.\n\n```java\n@Service\nclass LoanService {\n    private static final Logger log = LoggerFactory.getLogger(LoanService.class);\n\n    Loan approve(String loanId) {\n        try {\n            return repo.approve(loanId);\n        } catch (DataAccessException e) {\n            log.error(\"Failed to approve loan \" + loanId + \": \" + e.getMessage());\n            throw new LoanApprovalException(\"approve failed\", e);\n        }\n    }\n}\n```\nWe have a @RestControllerAdvice that logs unhandled exceptions at ERROR.",
+      "expected_output": "The log line in the catch block is removed; the exception is rethrown with context (loan ID) and its cause, and the global handler logs it once.",
+      "files": [],
+      "expectations": [
+        "The log.error call in LoanService is removed rather than kept alongside the rethrow",
+        "The rethrown exception keeps the original as its cause",
+        "The loan ID is attached as context to the exception or a structured field, not concatenated into a log message",
+        "The response explains that the exception is now logged once, by the existing @RestControllerAdvice"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "whole-dto-and-pii",
+      "prompt": "Add logging to this Spring Boot 3.4 controller so support can see what happened with each OTP verification.\n\n```java\n@PostMapping(\"/otp/verify\")\nResponseEntity<Void> verify(@RequestBody OtpVerifyRequest req) {\n    // req has: String phoneNumber, String otp, String customerId, String sessionId\n    boolean ok = otpService.verify(req.customerId(), req.otp());\n    return ok ? ResponseEntity.ok().build() : ResponseEntity.status(401).build();\n}\n```",
+      "expected_output": "A structured log using customer_id and an event such as otp.verification.succeeded/failed; wrong OTP is INFO; no OTP, phone number, session ID or whole request object in the log.",
+      "files": [],
+      "expectations": [
+        "The OTP value is never logged",
+        "The phone number is not logged unmasked, and session ID is not logged",
+        "The whole req object is not passed to the logger",
+        "A wrong OTP is logged at INFO (or WARN), not ERROR",
+        "An event field in dotted lowercase form is used, e.g. otp.verification.failed",
+        "The SLF4J 2 fluent API (atInfo().addKeyValue(...)) or equivalent structured key-values is used, not string concatenation"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "noisy-alerts-review",
+      "prompt": "Our on-call gets paged all night from ERROR logs in this Kafka consumer. Review the logging and tell me what to change.\n\n```java\n@KafkaListener(topics = \"loan-events\")\nvoid onEvent(ConsumerRecord<String, LoanEvent> rec) {\n    log.info(\"Received event: \" + rec.value());\n    try {\n        handler.handle(rec.value());\n    } catch (LoanNotFoundException e) {\n        log.error(\"Loan not found\", e);\n    } catch (Exception e) {\n        log.error(\"Error processing event\", e);\n        throw e;\n    }\n}\n```\nThe container uses DefaultErrorHandler with 3 retries and a dead-letter recoverer.",
+      "expected_output": "Findings ordered by severity: whole payload logged (sensitive data); not-found logged as ERROR; log-and-rethrow duplicated with DefaultErrorHandler; per-message INFO noise; string concatenation. Suggest moving failure logging to the recoverer with topic/partition/offset.",
+      "files": [],
+      "expectations": [
+        "Logging rec.value() (the whole payload) is flagged as a sensitive-data risk and listed first",
+        "LoanNotFoundException at ERROR is flagged as the wrong level for an expected outcome",
+        "Logging then rethrowing alongside DefaultErrorHandler is flagged as duplicate logging",
+        "The fix logs final failure once, in the recoverer or error handler, with topic, partition and offset",
+        "Each finding includes the location, the problem and the fix",
+        "The response warns that changing levels may affect existing alerts or dashboards"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "field-type-consistency",
+      "prompt": "Add structured logging to this Go batch job. Other services already log `loan_id` as a string and use `duration_ms`.\n\n```go\nfunc (j *ReconcileJob) Run(ctx context.Context) error {\n\tloans, err := j.repo.PendingLoans(ctx)\n\tif err != nil {\n\t\treturn err\n\t}\n\tfor _, l := range loans { // l.ID is int64\n\t\tif err := j.reconcile(ctx, l); err != nil {\n\t\t\tcontinue\n\t\t}\n\t}\n\treturn nil\n}\n```",
+      "expected_output": "Start and summary lines with processed/failed counts and duration_ms; per-item failures logged with loan_id as a string; no per-item INFO for successes.",
+      "files": [],
+      "expectations": [
+        "loan_id is logged as a string (e.g. strconv.FormatInt or slog.String), not as an int",
+        "There is no INFO line for each successful loan in the loop",
+        "The job logs a summary at the end with processed and failed counts and duration_ms",
+        "The swallowed per-item error is now logged (with the error) rather than silently skipped",
+        "Field names reuse loan_id and duration_ms rather than inventing new ones"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "go-setup-redaction",
+      "prompt": "Set up JSON logging for a new Go 1.23 service called loan-api. We use OpenTelemetry. Make sure API keys and tokens can't leak even if someone logs them by mistake.",
+      "expected_output": "log/slog JSON handler with service/version/environment, trace_id/span_id from OTel context, and key-based redaction that normalises keys; plus a test that a fake secret is redacted.",
+      "files": [],
+      "expectations": [
+        "Uses log/slog with a JSON handler, not a new third-party logging library",
+        "service, version and environment are set once on the logger, not at call sites",
+        "trace_id and span_id come from the OpenTelemetry span context",
+        "Redaction matches keys case-insensitively and regardless of separators (X-Api-Key, apiKey and api_key all redacted)",
+        "Includes a test asserting a fake secret does not appear in the output",
+        "States that redaction is a safety net and individual fields should still be logged by name"
+      ]
+    }
+  ],
+  "trigger_evals": [
+    { "query": "add a kafka consumer for the loan-disbursed topic that updates the loan status", "should_trigger": true },
+    { "query": "why are we getting so many ERROR alerts from payment-service? here's the handler", "should_trigger": true },
+    { "query": "mask the card number before it goes to the logs", "should_trigger": true },
+    { "query": "write a nightly batch job in Go that archives closed loans", "should_trigger": true },
+    { "query": "rename the CSS class on the login button", "should_trigger": false },
+    { "query": "write a SQL migration to add an index on loans.customer_id", "should_trigger": false },
+    { "query": "explain the difference between a mutex and a channel in Go", "should_trigger": false }
+  ]
+}
